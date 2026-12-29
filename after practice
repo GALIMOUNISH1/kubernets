@@ -1,0 +1,3 @@
+kubectl delete -f service.yml
+kubectl delete -f replication-controller.yml
+kops delete cluster --name=mounish123 --yes
