@@ -1,0 +1,112 @@
+
+# 1. CREATE YAML FILES (ReplicationController, ReplicaSet, and Service)
+  
+# 1A. Create replication-controller.yml 
+
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: myrc
+spec:
+  replicas: 3
+  selector:
+    app: zomato
+  template:
+    metadata:
+      name: flm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/dm
+          ports:
+            - containerPort: 80
+
+# 1B. Create replicaset.yml (Modern apps/v1 controller with matchLabels)
+
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: myrs
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: zomato
+  template:
+    metadata:
+      name: flm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/dm
+          ports:
+            - containerPort: 80
+
+# 1C. Create service.yml (AWS Classic LoadBalancer + NodePort 32001)
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservice
+spec:
+  type: LoadBalancer
+  selector:
+    app: zomato
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 32001
+
+
+# 2. CLUSTER & RESOURCE INSPECTION COMMANDS
+
+kubectl get nodes               # List all control-plane and worker nodes
+kubectl api-resources           # View all available Kubernetes API resources
+kubectl get po                  # List all running Pods
+kubectl get rc -o wide          # List ReplicationControllers with extra details
+kubectl get rs                  # List ReplicaSets
+kubectl get svc                 # List Services and get the LoadBalancer EXTERNAL-IP
+
+
+# 3. REPLICATIONCONTROLLER & SCALING COMMANDS
+
+kubectl create -f replication-controller.yml   # Create RC from YAML file
+kubectl apply -f replication-controller.yml    # Create or update RC from YAML file
+kubectl scale rc myrc --replicas=20            # Scale up pods to 20
+kubectl scale rc myrc --replicas=2             # Scale down pods to 2
+
+
+
+# 4. REPLICASET COMMANDS
+
+
+kubectl apply -f replicaset.yml                # Create or update ReplicaSet
+kubectl get rs                                 # Check ReplicaSet desired vs ready count
+kubectl get po                                 # Verify pods managed by the ReplicaSet
+
+
+
+# 5. SERVICE & LOAD BALANCER TESTING COMMANDS
+
+
+kubectl apply -f service.yml                   # Deploy the LoadBalancer Service
+kubectl get svc                                # Wait until EXTERNAL-IP is assigned
+
+
+# 6. CLEANUP COMMANDS (RUN WHEN FINISHED TO AVOID AWS BILLING)
+
+
+# Delete Service FIRST so AWS deletes the Classic Load Balancer cleanly
+kubectl delete -f service.yml
+kubectl delete -f replicaset.yml
+kubectl delete -f replication-controller.yml
+
+# Tear down the entire kOps Kubernetes cluster on AWS
+kops delete cluster --name=mounish123 --yes
