@@ -16,7 +16,7 @@ aws s3 ls
 aws s3 mb s3://mounish1.2026
 export KOPS_STATE_STORE=s3://mounish1.2026
 
-kops create cluster --name mounish123 --zones us-west-1a,us-west-1c --master-size c7i-flex.large --master-volume-size 28 --node-count 2 --node-volume-size 20 --node-size t3.micro --image=ami-01fe1c0594a55e2aa
+kops create cluster --name mounish.k8s.local --zones us-west-1a,us-west-1c --master-size c7i-flex.large --master-volume-size 28 --node-count 2 --node-volume-size 20 --node-size t3.micro --image=ami-01fe1c0594a55e2aa
 kops update cluster --name mustafa.k8s.local --yes --admin
 kubectl get nodes
 
