@@ -1,0 +1,257 @@
+# Kubernetes Practice Notes (kops + Workloads)
+
+A single reference file containing cluster setup commands, corrected Kubernetes manifests, and cleanup commands.
+
+---
+
+## 1. Install `kubectl` and `kops`
+
+```bash
+# Install kubectl
+curl -LO "[https://dl.k8s.io/release/$(curl](https://dl.k8s.io/release/$(curl) -L -s [https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl](https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl)"
+chmod +x kubectl
+mv kubectl /usr/local/bin/
+
+# Install kops
+curl -Lo kops [https://github.com/kubernetes/kops/releases/download/$(curl](https://github.com/kubernetes/kops/releases/download/$(curl) -s [https://api.github.com/repos/kubernetes/kops/releases/latest](https://api.github.com/repos/kubernetes/kops/releases/latest) | grep tag_name | cut -d '"' -f 4)/kops-linux-amd64
+chmod +x kops
+sudo mv kops /usr/local/bin/kops
+```
+
+---
+
+## 2. Create and Start the Cluster (AWS + kops)
+
+```bash
+# Verify S3 access and set state store
+aws s3 ls
+export KOPS_STATE_STORE=s3://mounish1.2026
+
+# Create cluster configuration
+kops create cluster \
+  --name mounish.k8s.local \
+  --zones us-west-1a,us-west-1c \
+  --master-size c7i-flex.large \
+  --master-volume-size 28 \
+  --node-count 2 \
+  --node-volume-size 20 \
+  --node-size t3.micro \
+  --image=ami-01fe1c0594a55e2aa
+
+# Provision the cluster
+kops update cluster --name mounish.k8s.local --yes --admin
+
+# Verify cluster nodes
+kubectl get nodes
+```
+
+---
+
+## 3. All-in-One Manifest (`k8s-practice.yml`)
+
+Save the block below as `k8s-practice.yml` (includes the required headless Service + `serviceName` for the StatefulSet, and a unique `app: myds` label for the DaemonSet so it doesn't clash with the StatefulSet).
+
+> **Tip:** To avoid AWS LoadBalancer charges while practicing, change `type: LoadBalancer` to `type: NodePort` in the three Service definitions below.
+
+```yaml
+# 1. ReplicationController (legacy)
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: myrc
+spec:
+  replicas: 3
+  selector:
+    app: zomato
+  template:
+    metadata:
+      name: myflm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont-1
+          image: shaikmustafa/paytm:bus
+          ports:
+            - containerPort: 80
+---
+# 2. ReplicaSet
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: myrs
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: swiggy
+  template:
+    metadata:
+      name: myflm
+      labels:
+        app: swiggy
+    spec:
+      containers:
+        - name: cont-1
+          image: shaikmustafa/paytm:movie
+          ports:
+            - containerPort: 80
+---
+# 3. Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mydeploy
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: apple
+  template:
+    metadata:
+      name: myflm
+      labels:
+        app: apple
+    spec:
+      containers:
+        - name: cont-1
+          image: shaikmustafa/paytm:bank
+          ports:
+            - containerPort: 80
+---
+# 4. Services (LoadBalancer)
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservice
+spec:
+  type: LoadBalancer
+  selector:
+    app: zomato
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservice1
+spec:
+  type: LoadBalancer
+  selector:
+    app: swiggy
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservice2
+spec:
+  type: LoadBalancer
+  selector:
+    app: apple
+  ports:
+    - port: 80
+      targetPort: 80
+---
+# 5. Headless Service (required for StatefulSet)
+apiVersion: v1
+kind: Service
+metadata:
+  name: myss2-svc
+spec:
+  clusterIP: None
+  selector:
+    app: myss2
+  ports:
+    - port: 80
+      targetPort: 80
+---
+# 6. StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: myss2
+spec:
+  serviceName: myss2-svc
+  replicas: 3
+  selector:
+    matchLabels:
+      app: myss2
+  template:
+    metadata:
+      name: mytemplate
+      labels:
+        app: myss2
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/paytm:bus
+          ports:
+            - containerPort: 80
+---
+# 7. DaemonSet (unique label to avoid colliding with StatefulSet)
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: myds
+spec:
+  selector:
+    matchLabels:
+      app: myds
+  template:
+    metadata:
+      name: mytemplate
+      labels:
+        app: myds
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/paytm:bus
+          ports:
+            - containerPort: 80
+```
+
+---
+
+## 4. Common `kubectl` Commands
+
+```bash
+# List available API resources
+kubectl api-resources
+
+# Apply the combined manifest
+kubectl apply -f k8s-practice.yml
+
+# Check all resources
+kubectl get nodes
+kubectl get rc
+kubectl get rs
+kubectl get deploy
+kubectl get sts
+kubectl get ds
+kubectl get svc
+kubectl get pods --show-labels
+
+# Shortcut to view everything at once
+kubectl get rc,rs,deploy,sts,ds,svc,pods --show-labels
+
+# Delete all pods in the current namespace
+kubectl delete pods --all
+
+# Delete a specific file's resources
+kubectl delete -f service.yml
+
+# Delete everything from the combined manifest
+kubectl delete -f k8s-practice.yml
+```
+
+---
+
+## 5. Delete the Cluster (Avoid AWS Charges)
+
+```bash
+kops delete cluster --name mounish.k8s.local --yes
+```
