@@ -1,0 +1,306 @@
+# Kubernetes Lab Guide: RC, ReplicaSet, Deployment, Service, Metrics Server & HPA (kOps on AWS)
+
+> **Note:** `ReplicationController`, `ReplicaSet`, and `Deployment` below all use the selector label `app: zomato`. Apply **one controller at a time** (or delete the previous one first) so they do not adopt each other's pods.
+
+---
+
+## 1. YAML Manifests
+
+### 1A. `replication-controller.yml` (Legacy v1 Controller)
+
+```yaml
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: myrc
+spec:
+  replicas: 3
+  selector:
+    app: zomato
+  template:
+    metadata:
+      name: flm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/dm
+          ports:
+            - containerPort: 80
+```
+
+### 1B. `replicaset.yml` (Modern apps/v1 Controller with `matchLabels`)
+
+```yaml
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: myrs
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: zomato
+  template:
+    metadata:
+      name: flm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont1
+          image: shaikmustafa/dm
+          ports:
+            - containerPort: 80
+```
+
+### 1C. `deploy.yml` (Deployment with CPU Requests for HPA)
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mydeploy
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: zomato
+  template:
+    metadata:
+      name: flm
+      labels:
+        app: zomato
+    spec:
+      containers:
+        - name: cont-1
+          image: shaikmustafa/paytm:bank
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "100m"
+            limits:
+              cpu: "200m"
+```
+
+### 1D. `service.yml` (AWS Classic LoadBalancer + NodePort `32001`)
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservice
+spec:
+  type: LoadBalancer
+  selector:
+    app: zomato
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 32001
+```
+
+### 1E. `hpa.yml` (HorizontalPodAutoscaler targeting `mydeploy`)
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mydeploy-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mydeploy
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50  # Target 50% CPU utilization
+```
+
+---
+
+## 2. Cluster & Resource Inspection
+
+```bash
+kubectl cluster-info                 # View control plane and CoreDNS endpoints
+kubectl get no -o wide               # List all nodes with IPs, OS, kernel, and runtime
+kubectl api-resources                # View all available Kubernetes API resources
+kubectl get all                      # View Pods, Services, Deployments, and ReplicaSets together
+kubectl get all -A                   # View all resources across ALL namespaces
+kubectl get po -o wide               # List Pods with node placement and Pod IPs
+kubectl get po --show-labels         # List Pods along with their selector labels
+kubectl get rc -o wide               # List ReplicationControllers with extra details
+kubectl get rs                       # List ReplicaSets
+kubectl get deploy                   # List Deployments
+kubectl get svc                      # List Services and get the LoadBalancer EXTERNAL-IP
+kubectl get ep myservice             # Check Service endpoints (confirms pods are attached)
+kubectl get hpa                      # Check HPA status and CPU utilization
+```
+
+---
+
+## 3. Output Formats, Shortnames & Filtering
+
+### Output Formats (`-o`)
+```bash
+kubectl get no -o wide                     # Nodes with IPs, OS, kernel, and container runtime
+kubectl get po -o wide                     # Pods with Pod IP and the node they run on
+kubectl get po -o yaml                     # Full YAML definition of all pods
+kubectl get deploy mydeploy -o yaml        # Export live Deployment YAML from cluster
+kubectl get svc myservice -o yaml          # Export live Service YAML (ports, NodePort, LB DNS)
+kubectl get hpa mydeploy-hpa -o yaml       # Export full HPA spec & current status
+kubectl get po <pod-name> -o json          # Full JSON output (useful with jq)
+kubectl get po -o name                     # Just resource/name (great for scripting/piping)
+```
+
+### Common Shortnames (Saves Typing)
+| Full Name | Shortname | Example |
+|---|---|---|
+| `nodes` | `no` | `kubectl get no -o wide` |
+| `pods` | `po` | `kubectl get po -o wide` |
+| `deployments` | `deploy` | `kubectl get deploy` |
+| `replicasets` | `rs` | `kubectl get rs` |
+| `replicationcontrollers` | `rc` | `kubectl get rc -o wide` |
+| `services` | `svc` | `kubectl get svc` |
+| `endpoints` | `ep` | `kubectl get ep myservice` |
+| `namespaces` | `ns` | `kubectl get ns` |
+| `horizontalpodautoscalers` | `hpa` | `kubectl get hpa` |
+| `configmaps` | `cm` | `kubectl get cm` |
+| `persistentvolumes` | `pv` | `kubectl get pv` |
+| `persistentvolumeclaims` | `pvc` | `kubectl get pvc` |
+
+### Useful Inspection, Filtering & Clean Export
+```bash
+kubectl get po -A                          # Pods across ALL namespaces
+kubectl get po -w                          # Watch pods change in real time (Ctrl+C to stop)
+kubectl get po -l app=zomato               # Filter pods by label selector
+kubectl get po --show-labels               # Show all labels on every pod
+kubectl get po -o custom-columns="NAME:.metadata.name,NODE:.spec.nodeName,IP:.status.podIP,STATUS:.status.phase"
+kubectl get no -o jsonpath='{.items[*].metadata.name}'   # Print just node names
+kubectl get po --sort-by=.status.startTime # Sort pods by creation/start time
+kubectl explain deploy.spec.template.spec.containers.resources  # Built-in YAML field docs
+
+# Save a live resource back to a YAML file
+kubectl get deploy mydeploy -o yaml > mydeploy-backup.yml
+kubectl get svc myservice -o yaml > myservice-backup.yml
+```
+
+---
+
+## 4. ReplicationController & Scaling
+
+```bash
+kubectl create -f replication-controller.yml   # Create RC from YAML file
+kubectl apply -f replication-controller.yml    # Create or update RC from YAML file
+kubectl scale rc myrc --replicas=20            # Scale up pods to 20
+kubectl scale rc myrc --replicas=2             # Scale down pods to 2
+```
+
+---
+
+## 5. ReplicaSet
+
+```bash
+kubectl apply -f replicaset.yml                # Create or update ReplicaSet
+kubectl get rs                                 # Check desired vs ready count
+kubectl get po                                 # Verify pods managed by the ReplicaSet
+```
+
+---
+
+## 6. Deployment, Service & Rollouts
+
+```bash
+kubectl apply -f deploy.yml                               # Create or update Deployment
+kubectl apply -f service.yml                              # Deploy LoadBalancer Service
+kubectl get svc                                           # Wait until EXTERNAL-IP is assigned
+kubectl scale deploy mydeploy --replicas=5                # Manually scale Deployment to 5 pods
+kubectl rollout status deployment mydeploy                # Verify rollout succeeded
+kubectl rollout history deployment mydeploy               # View revision history
+kubectl rollout undo deployment mydeploy --to-revision=1  # Roll back to revision 1
+kubectl rollout undo deployment mydeploy --to-revision=2  # Roll back to revision 2
+kubectl rollout restart deployment mydeploy               # Perform a rolling restart of pods
+kubectl set image deploy/mydeploy cont-1=nginx:latest     # Quick imperative image update
+```
+
+---
+
+## 7. Metrics Server & HPA Setup
+
+```bash
+# Install Kubernetes Metrics Server
+kubectl apply -f [https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml](https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml)
+
+# Patch Metrics Server for kOps (allows self-signed kubelet TLS certificates)
+kubectl patch deployment metrics-server -n kube-system --type='json' -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+
+# Confirm Metrics Server is running
+kubectl get deployment metrics-server -n kube-system
+
+# Apply HPA and verify metrics (wait ~30-60s for <unknown> to show a %)
+kubectl apply -f hpa.yml
+kubectl top nodes
+kubectl top pods
+kubectl get hpa -w                   # Watch HPA scale live (Ctrl+C to exit)
+```
+
+---
+
+## 8. Debugging, Logs & Troubleshooting
+
+```bash
+kubectl describe pod <pod-name>               # Detailed events, image pull errors, status
+kubectl describe deploy mydeploy              # Inspect Deployment conditions and events
+kubectl describe svc myservice                # Inspect LoadBalancer and selector binding
+kubectl describe hpa mydeploy-hpa             # Check why HPA cannot compute CPU metrics
+kubectl logs <pod-name>                       # View container logs
+kubectl logs -f <pod-name>                    # Stream container logs live
+kubectl logs <pod-name> --previous            # View logs from a crashed/restarted container
+kubectl exec -it <pod-name> -- /bin/sh        # Open a shell inside a running container
+kubectl get events --sort-by=.metadata.creationTimestamp   # View recent cluster events
+kubectl port-forward svc/myservice 8080:80    # Forward local port 8080 to Service port 80
+```
+
+---
+
+## 9. Namespaces & Dry-Run Generators (Handy Shortcuts)
+
+```bash
+kubectl get ns                                # List all namespaces
+kubectl create ns dev                         # Create a new namespace
+kubectl config set-context --current --namespace=dev   # Switch default namespace to dev
+kubectl get po -n kube-system                 # Inspect system pods (CoreDNS, metrics-server)
+
+# Generate starter YAML templates without creating resources
+kubectl create deploy demo --image=nginx --dry-run=client -o yaml > demo-deploy.yml
+kubectl expose deploy mydeploy --port=80 --type=LoadBalancer --dry-run=client -o yaml > demo-svc.yml
+```
+
+---
+
+## 10. kOps Cluster Management & Cleanup (Avoid AWS Billing)
+
+```bash
+# Cluster status & validation
+export KOPS_STATE_STORE=s3://mounish1.2026
+kops validate cluster --name=mounish.k8s.local
+kops get cluster
+
+# Delete Service FIRST so AWS deletes the Classic Load Balancer cleanly
+kubectl delete -f service.yml
+kubectl delete -f hpa.yml
+kubectl delete -f deploy.yml
+kubectl delete -f replicaset.yml
+kubectl delete -f replication-controller.yml
+
+# Tear down the entire kOps cluster on AWS
+kops delete cluster --name=mounish.k8s.local --yes
+```
